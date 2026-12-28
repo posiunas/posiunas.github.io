@@ -42,6 +42,11 @@ params:
           url: https://tyku8.com
           primary: true
 
+        - name: poshi.racing
+          ico: fa-flag-checkered
+          url: https://poshi.racing
+          primary: true
+
         - name: WhatsApp
           ico: fa-whatsapp
           url: https://wa.me/37061011776
