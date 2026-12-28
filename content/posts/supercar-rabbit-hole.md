@@ -2,6 +2,7 @@
 title: "A Supercar Release Rabbit Hole In August"
 date: 2026-08-17T00:00:00+03:00
 draft: false
+description: "Eight new supercars premiered within days of each other in August. Here are the launch videos, and why Monterey Car Week is the likely reason."
 hero: /images/supercar-hero.webp
 ---
 

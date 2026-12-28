@@ -2,6 +2,7 @@
 title: "From Windows 98 and Mac OS X Snow Leopard to Omarchy"
 date: 2026-09-16T00:00:00+03:00
 draft: false
+description: "Twenty-five years of computers, from Windows 98 and 16 years on a Mac to the terminal, a sim racing PC and finally Omarchy."
 hero: /images/omarchy-hero.webp
 ---
 

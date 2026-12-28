@@ -2,6 +2,7 @@
 title: "Essential Engineering Management Books"
 date: 2026-02-03T23:30:00+02:00
 draft: false
+description: "The books I recommend to anyone moving into engineering management, from James Stanier and Will Larson to Lara Hogan and Camille Fournier."
 hero: /images/books-hero.webp
 ---
 
