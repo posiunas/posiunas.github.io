@@ -1,1 +1,2 @@
-{{ if .custom_text }}<span class="custom-ico">{{ .custom_text }}</span>{{ else }}<i aria-hidden="true" class="{{ .ico_type | default "fab" }} {{ .ico }}"></i>{{ end }}
+{{- /* Brand icons in assets/icons are Font Awesome Free 7 paths (CC BY 4.0, fontawesome.com), named after the link's ico without "fa-" */ -}}
+{{ if .custom_text }}<span class="custom-ico">{{ .custom_text }}</span>{{ else }}{{ with resources.Get (printf "icons/%s.svg" (strings.TrimPrefix "fa-" .ico)) }}{{ .Content | safeHTML }}{{ else }}{{ errorf "missing icon %s" $.ico }}{{ end }}{{ end }}
