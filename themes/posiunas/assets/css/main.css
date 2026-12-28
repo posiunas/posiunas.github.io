@@ -572,6 +572,14 @@ time {
     font-size: 0.8rem;
 }
 
+div.post-meta,
+.post-meta time {
+    font-family: 'Fira Mono', monospace;
+    font-size: 0.8rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
 p.post-meta {
     font-size: 1rem;
     line-height: 1.6;
