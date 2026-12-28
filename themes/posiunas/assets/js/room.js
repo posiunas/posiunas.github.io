@@ -684,12 +684,18 @@ function buildRoom(D) {
         map: tex(160, 88, (x, w, h) => { x.fillStyle = C.cream; x.fillRect(0, 0, w, h); write(x, 'uses', { size: 54, cx: w / 2, cy: h / 2 }); }),
     });
 
-    // paper bin: all writing
-    group(item('all writing', 'every post, and the drafts that made it', D.writing), -1.12, 0, -2.45);
-    cyl(0.2, 0.15, 0.42, C.tealLight, 0, 0, 0);
-    for (const [px, py, pz, r] of [[0.03, 0.42, 0.02, 0.09], [-0.08, 0.4, -0.04, 0.08], [0.25, 0.06, 0.18, 0.07]]) {
-        mesh(new THREE.IcosahedronGeometry(r, 0), C.cream, px, py, pz, { rx: rnd() * 3, ry: rnd() * 3 });
+    // filing cabinet: all writing
+    group(item('filing cabinet', 'all writing, filed by year', D.writing), -1.2, 0, -2.68);
+    box(0.46, 0.7, 0.55, C.tealLight, 0, 0, 0);
+    for (const y of [0.06, 0.38]) {
+        box(0.4, 0.28, 0.02, '#8dbcc0', 0, y, 0.28);
+        box(0.12, 0.025, 0.03, '#b9b5ad', 0, y + 0.2, 0.3);
     }
+    plane(0.14, 0.06, 0, 0.53, 0.291, {
+        noLines: true,
+        map: tex(140, 60, (x, w, h) => { x.fillStyle = C.cream; x.fillRect(0, 0, w, h); write(x, 'writing', { size: 40, cx: w / 2, cy: h / 2 }); }),
+    });
+    for (const [px, rz] of [[-0.1, 0.06], [0.04, -0.04], [0.12, 0.1]]) box(0.2, 0.004, 0.26, C.cream, px, 0.7 + (px + 0.1) * 0.02, -0.02, { rz, ry: px });
 
     // plant in the corner
     group(null, 2.5, 0, -2.5);
