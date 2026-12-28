@@ -30,6 +30,10 @@
     <meta name="twitter:card" content="{{ $card }}">
     <meta name="twitter:site" content="@nkwaerd">
 
+    {{- if .IsHome }}
+    <script>try{if(localStorage.getItem('fun-mode'))document.documentElement.classList.add('fun')}catch(e){}</script>
+    {{- end }}
+
     <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 
     <link rel="preload" href="/fonts/inter-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
