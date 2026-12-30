@@ -44,6 +44,7 @@ float hatchAt(vec2 p, float ang, float sp, float wob) {
 }
 void main() {
     vec3 base = uHasMap > 0.5 ? texture2D(uMap, vUv).rgb : uColor;
+    if (uUnlit > 1.5) { gl_FragColor = vec4(base, 1.0); return; }
     if (uUnlit > 0.5) {
         gl_FragColor = vec4(base * mix(1.0, 1.08, uNight) + uHi * 0.06, 1.0);
         return;
@@ -170,7 +171,7 @@ function fillMat(color, o = {}) {
         uniforms: {
             ...G, uHi: cur.userData.hi, uColor: { value: new THREE.Color(color) },
             uMap: { value: o.map || null }, uHasMap: { value: o.map ? 1 : 0 },
-            uUnlit: { value: o.unlit ? 1 : 0 }, uGlow: o.glow || { value: 0 },
+            uUnlit: { value: o.exact ? 2 : o.unlit ? 1 : 0 }, uGlow: o.glow || { value: 0 },
         },
         vertexShader: FILL_VS, fragmentShader: FILL_FS,
         polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1,
@@ -244,6 +245,7 @@ function ring(parent, r, y, n = 40, sx = 1, sz = 1) {
 
 /* ---------- hand-drawn textures ---------- */
 
+const SCREEN_W = 0.92, SCREEN_H = 0.54;
 const HAND = 'Caveat, "Comic Sans MS", cursive';
 
 function tex(w, h, draw) {
@@ -305,7 +307,6 @@ function buildRoom(D) {
     const link = (name) => D.links[name];
     const item = (label, sub, href, extra = {}) => (href || extra.action ? { label, sub, href, ...extra } : null);
     const LEFT = new THREE.Vector3(0.06, 0, 0), BACK = new THREE.Vector3(0, 0, 0.06);
-    const latest = D.latest || {};
 
     // shell: floor slab and two walls, cut away like a diorama
     group(null, 0, 0, 0);
@@ -337,20 +338,12 @@ function buildRoom(D) {
     box(0.55, 0.03, 0.18, C.grey, -0.1, 0.78, 0.18);
     box(0.07, 0.03, 0.11, C.grey, 0.32, 0.78, 0.2, { ry: -0.2 });
 
-    // monitor: the latest post
-    group(item('latest post', latest.title, latest.url), 0.2, 0.78, -2.72);
+    // monitor: shows the website itself; clicking it zooms back into it
+    group(item('monitor', 'zoom back into the website', null, { action: 'exit' }), 0.2, 0.78, -2.72);
     box(0.3, 0.02, 0.2, C.dark, 0, 0, 0);
     box(0.05, 0.3, 0.04, C.dark, 0, 0.02, -0.03);
     box(1.0, 0.62, 0.05, C.dark, 0, 0.26, 0);
-    plane(0.92, 0.54, 0, 0.57, 0.026, {
-        unlit: true, noLines: true,
-        map: tex(512, 300, (x, w, h) => {
-            x.fillStyle = '#1f3d43'; x.fillRect(0, 0, w, h);
-            write(x, 'latest post:', { size: 34, cx: 30, cy: 40, color: '#8cc3cb', align: 'left' });
-            write(x, latest.title || 'nothing yet', { size: 58, cx: w / 2, cy: h / 2 + 10, maxW: w - 60, color: C.paper });
-            write(x, '> click to read_', { size: 30, cx: 30, cy: h - 34, color: '#8cc3cb', align: 'left' });
-        }),
-    });
+    const screen = plane(SCREEN_W, SCREEN_H, 0, 0.57, 0.026, { exact: true, noLines: true });
 
     // desk lamp: lights on and off
     const glow = { value: 0 };
@@ -707,7 +700,7 @@ function buildRoom(D) {
         m.position.set(Math.cos(a) * h * 0.4 * tilt, 0.4 + h * 0.45, Math.sin(a) * h * 0.4 * tilt);
     }
 
-    return { skyPlane, sky, glow, platter };
+    return { skyPlane, sky, glow, platter, screen };
 }
 
 function skyTex(night) {
@@ -745,6 +738,144 @@ let opts = {};
 
 export function requestRender() { dirty = true; }
 
+/* ---------- the website on the monitor ---------- */
+
+// Paints what the page shows right now into the monitor's screen: boxes, borders, images,
+// icons and every visible word at its on-screen position, so the zoom starts from the real page.
+async function snapshot(roots) {
+    const w = root.clientWidth, h = root.clientHeight, aspect = SCREEN_W / SCREEN_H;
+    const fitW = w / h > aspect ? w : h * aspect;
+    const s = Math.min(2, Math.max(devicePixelRatio || 1, 1.5), 2048 / fitW);
+    const c = document.createElement('canvas');
+    c.width = Math.round(fitW * s);
+    c.height = Math.round((fitW / aspect) * s);
+    const x = c.getContext('2d');
+    x.fillStyle = getComputedStyle(document.body).backgroundColor;
+    x.fillRect(0, 0, c.width, c.height);
+    x.setTransform(s, 0, 0, s, (c.width - w * s) / 2, (c.height - h * s) / 2);
+
+    const ops = [];
+    const seen = (r) => r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < h && r.right > 0 && r.left < w;
+    const clear = (col) => !col || col === 'transparent' || /,\s*0\)$/.test(col);
+    const shape = (r, rad) => { x.beginPath(); x.roundRect(r.left, r.top, r.width, r.height, Math.min(rad, r.width / 2, r.height / 2)); };
+    const clipped = (clip, draw) => () => {
+        x.save();
+        if (clip) { shape(clip.r, clip.rad); x.clip(); }
+        draw();
+        x.restore();
+    };
+
+    function text(node, cs, clip) {
+        if (!node.data.trim()) return;
+        const range = document.createRange();
+        const words = [];
+        for (const m of node.data.matchAll(/\S+/g)) {
+            range.setStart(node, m.index);
+            range.setEnd(node, m.index + m[0].length);
+            const r = range.getClientRects()[0];
+            if (!r || !seen(r)) continue;
+            const t = cs.textTransform === 'uppercase' ? m[0].toUpperCase() : cs.textTransform === 'lowercase' ? m[0].toLowerCase() : m[0];
+            words.push([t, r]);
+        }
+        if (!words.length) return;
+        range.selectNodeContents(node);
+        const lines = cs.textDecorationLine.includes('underline') ? [...range.getClientRects()] : [];
+        ops.push(clipped(clip, () => {
+            x.font = `${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+            x.letterSpacing = cs.letterSpacing === 'normal' ? '0px' : cs.letterSpacing;
+            x.textBaseline = 'alphabetic';
+            x.fillStyle = cs.color;
+            const ascent = x.measureText('Hg').fontBoundingBoxAscent;
+            for (const [t, r] of words) x.fillText(t, r.left, r.top + ascent);
+            x.fillStyle = cs.textDecorationColor;
+            const off = parseFloat(cs.textUnderlineOffset) || 2, th = parseFloat(cs.textDecorationThickness) || 1;
+            for (const r of lines) x.fillRect(r.left, r.top + ascent + off, r.width, th);
+        }));
+    }
+
+    function image(el, r, cs, clip) {
+        const iw = el.naturalWidth, ih = el.naturalHeight;
+        const k = cs.objectFit === 'cover' ? Math.max(r.width / iw, r.height / ih) : cs.objectFit === 'contain' ? Math.min(r.width / iw, r.height / ih) : 0;
+        const dw = k ? iw * k : r.width, dh = k ? ih * k : r.height;
+        const [px, py] = cs.objectPosition.split(' ').map((v) => (parseFloat(v) || 0) / 100);
+        ops.push(clipped(clip, () => x.drawImage(el, r.left + (r.width - dw) * px, r.top + (r.height - dh) * py, dw, dh)));
+    }
+
+    function icon(el, r, cs, clip) {
+        const svg = el.cloneNode(true);
+        svg.setAttribute('width', r.width);
+        svg.setAttribute('height', r.height);
+        svg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+        const src = new XMLSerializer().serializeToString(svg).replaceAll('currentColor', cs.color);
+        ops.push(new Promise((done) => {
+            const img = new Image();
+            img.onload = () => done(clipped(clip, () => x.drawImage(img, r.left, r.top, r.width, r.height)));
+            img.onerror = () => done(null);
+            img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(src);
+        }));
+    }
+
+    function walk(el, clip) {
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0' || cs.clipPath !== 'none') return;
+        const r = el.getBoundingClientRect();
+        if (!seen(r)) return;
+        const rad = parseFloat(cs.borderTopLeftRadius) || 0;
+        if (!clear(cs.backgroundColor)) ops.push(clipped(clip, () => { x.fillStyle = cs.backgroundColor; shape(r, rad); x.fill(); }));
+        const sides = ['Top', 'Right', 'Bottom', 'Left'].map((sd) => [cs[`border${sd}Style`] === 'none' ? 0 : parseFloat(cs[`border${sd}Width`]), cs[`border${sd}Color`]]);
+        if (sides.every(([bw, col]) => bw > 0 && bw === sides[0][0] && col === sides[0][1])) {
+            const bw = sides[0][0];
+            ops.push(clipped(clip, () => {
+                x.strokeStyle = sides[0][1];
+                x.lineWidth = bw;
+                shape({ left: r.left + bw / 2, top: r.top + bw / 2, width: r.width - bw, height: r.height - bw }, rad - bw / 2);
+                x.stroke();
+            }));
+        } else {
+            const [[t, tc], [rw, rc], [b, bc], [l, lc]] = sides;
+            ops.push(clipped(clip, () => {
+                if (t) { x.fillStyle = tc; x.fillRect(r.left, r.top, r.width, t); }
+                if (rw) { x.fillStyle = rc; x.fillRect(r.right - rw, r.top, rw, r.height); }
+                if (b) { x.fillStyle = bc; x.fillRect(r.left, r.bottom - b, r.width, b); }
+                if (l) { x.fillStyle = lc; x.fillRect(r.left, r.top, l, r.height); }
+            }));
+        }
+        if (el.tagName === 'IMG') { if (el.complete && el.naturalWidth) image(el, r, cs, clip); return; }
+        if (el.tagName.toLowerCase() === 'svg') { icon(el, r, cs, clip); return; }
+        const inner = cs.overflow !== 'visible' ? { r, rad } : clip;
+        for (const n of el.childNodes) {
+            if (n.nodeType === Node.TEXT_NODE) text(n, cs, inner);
+            else if (n.nodeType === Node.ELEMENT_NODE) walk(n, inner);
+        }
+    }
+
+    for (const el of roots) walk(el, null);
+    for (const op of await Promise.all(ops)) op?.();
+
+    const u = refs.screen.material.uniforms;
+    u.uMap.value?.dispose();
+    const t = new THREE.CanvasTexture(c);
+    t.anisotropy = 4;
+    u.uMap.value = t;
+    u.uHasMap.value = 1;
+    dirty = true;
+}
+
+// zoomE runs from 0 (the monitor's screen fills the viewport) to 1 (the whole room)
+const zoom = { from: 1, to: 1, start: 0, dur: 1600, done: null };
+let zoomE = 1;
+const closePos = new THREE.Vector3(), closeLook = new THREE.Vector3(), roomPos = new THREE.Vector3(), look = new THREE.Vector3();
+
+function zoomTo(to, delay = 0) {
+    return new Promise((done) => {
+        if (reduceMotion) { zoom.done = null; zoomE = to; dirty = true; done(); return; }
+        Object.assign(zoom, { from: zoomE, to, start: performance.now() + delay, done });
+        dirty = true;
+    });
+}
+
+const interactive = () => zoomE === 1 && !zoom.done;
+
 function fit() {
     const w = root.clientWidth, h = root.clientHeight, dpr = Math.min(devicePixelRatio || 1, 2);
     renderer.setPixelRatio(dpr);
@@ -763,8 +894,18 @@ function fit() {
 
 function place() {
     const r = view.r * view.zoom, cp = Math.cos(view.pitch);
-    camera.position.set(target.x + r * cp * Math.sin(view.yaw), target.y + r * Math.sin(view.pitch), target.z + r * cp * Math.cos(view.yaw));
-    camera.lookAt(target);
+    roomPos.set(target.x + r * cp * Math.sin(view.yaw), target.y + r * Math.sin(view.pitch), target.z + r * cp * Math.cos(view.yaw));
+    // close up: straight in front of the screen, at the distance where the page fills the viewport
+    refs.screen.updateWorldMatrix(true, false);
+    refs.screen.getWorldPosition(closeLook);
+    const aspect = SCREEN_W / SCREEN_H;
+    const rectH = camera.aspect < aspect ? SCREEN_H : SCREEN_W / camera.aspect;
+    closePos.copy(closeLook).add(new THREE.Vector3(0, 0, rectH / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))));
+    camera.position.lerpVectors(closePos, roomPos, zoomE);
+    look.lerpVectors(closeLook, target, zoomE);
+    camera.lookAt(look);
+    const near = THREE.MathUtils.clamp(camera.position.distanceTo(look) * 0.4, 0.05, 2);
+    if (near !== camera.near) { camera.near = near; camera.updateProjectionMatrix(); }
 }
 
 function setHover(g, how) {
@@ -843,6 +984,7 @@ function bindInput() {
     });
     canvas.addEventListener('pointermove', (e) => {
         const prev = pts.get(e.pointerId);
+        if (!interactive()) return;
         if (!prev) {
             if (e.pointerType === 'mouse') setHover(hit(e), 'mouse');
             return;
@@ -866,7 +1008,7 @@ function bindInput() {
     const up = (e) => {
         pts.delete(e.pointerId);
         if (pts.size < 2) pinch = 0;
-        if (down && !down.moved && e.type === 'pointerup') {
+        if (down && !down.moved && e.type === 'pointerup' && interactive()) {
             const g = hit(e);
             if (e.pointerType === 'mouse') { if (g) activate(g); } else if (g && armed === g) {
                 activate(g);
@@ -884,6 +1026,7 @@ function bindInput() {
     canvas.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse' && !pts.size) setHover(null); });
     canvas.addEventListener('wheel', (e) => {
         e.preventDefault();
+        if (!interactive()) return;
         view.zoom = THREE.MathUtils.clamp(view.zoom * Math.exp(e.deltaY * 0.001), 0.55, 1.35);
         dirty = true;
     }, { passive: false });
@@ -902,6 +1045,13 @@ function loop(t) {
     const step = reduceMotion ? 0 : Math.floor(t / 1000 * 7);
     if (step !== lastStep) { lastStep = step; G.uStep.value = step % 97; dirty = true; }
 
+    if (zoom.done) {
+        const k = THREE.MathUtils.clamp((t - zoom.start) / zoom.dur, 0, 1);
+        const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+        zoomE = THREE.MathUtils.lerp(zoom.from, zoom.to, e);
+        dirty = true;
+        if (k === 1) { const done = zoom.done; zoom.done = null; done(); }
+    }
     if (Math.abs(view.vy) + Math.abs(view.vp) > 0.0002) {
         view.vy *= 0.9; view.vp *= 0.9;
         spin(view.vy, view.vp);
@@ -973,7 +1123,7 @@ export async function open(container, data, options = {}) {
             if (!running) return;
             if (e.key === 'Escape') opts.onExit?.();
             const k = { ArrowLeft: [-0.08, 0], ArrowRight: [0.08, 0], ArrowUp: [0, 0.06], ArrowDown: [0, -0.06] }[e.key];
-            if (k && !/input|textarea/i.test(document.activeElement?.tagName)) { spin(...k); dirty = true; }
+            if (k && interactive() && !/input|textarea/i.test(document.activeElement?.tagName)) { spin(...k); dirty = true; }
         });
         if (matchMedia('(prefers-color-scheme: dark)').matches) {
             nightTo = 1; G.uNight.value = 1; refs.glow.value = 1;
@@ -981,15 +1131,32 @@ export async function open(container, data, options = {}) {
             root.classList.add('room-night');
         }
     }
+    Object.assign(view, { yaw: 0.72, pitch: 0.5, zoom: 1, vy: 0, vp: 0 });
     fit();
+    await snapshot(opts.page);
+    zoom.done = null;
+    zoomE = 0;
     running = true;
-    dirty = true;
+    place();
+    renderer.render(scene, camera);
+    dirty = false;
     cancelAnimationFrame(raf);
     raf = requestAnimationFrame(loop);
 }
 
-export function close() {
+// call once the room is visible: the camera pulls back from the monitor
+export async function zoomOut() {
+    await zoomTo(1, 200);
+    root.classList.add('room-open');
+}
+
+// the camera flies back into the monitor; resolves when the screen fills the viewport again
+export async function close() {
+    setHover(null);
+    armed = null;
+    root.classList.remove('room-open');
+    await snapshot(opts.page);
+    await zoomTo(0);
     running = false;
     cancelAnimationFrame(raf);
-    setHover(null);
 }

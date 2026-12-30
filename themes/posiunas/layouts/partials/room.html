@@ -1,15 +1,14 @@
-{{- /* Fun mode: a toggle that swaps the site for a hand-drawn 3D work room (assets/js/room.js). */ -}}
+{{- /* Zoom out: the camera pulls back from the page to a hand-drawn 3D room around it (assets/js/room.js). */ -}}
 {{- $posts := where site.RegularPages "Type" "posts" -}}
 {{- $byslug := dict -}}
 {{- range $posts }}{{ $byslug = merge $byslug (dict .File.ContentBaseName (dict "title" .Title "url" .RelPermalink)) }}{{ end -}}
 {{- $links := dict -}}
 {{- range site.Params.links }}{{ $links = merge $links (dict (lower .name) .url) }}{{ end -}}
 {{- $data := dict "posts" $byslug "links" $links "uses" "/uses/" "writing" "/posts/" -}}
-{{- with index $posts 0 }}{{ $data = merge $data (dict "latest" (dict "title" .Title "url" .RelPermalink)) }}{{ end -}}
 {{- $js := resources.Get "js/room.js" | fingerprint -}}
-<button id="fun-toggle" type="button" role="switch" aria-checked="false">
-    <span class="fun-track" aria-hidden="true"><span class="fun-thumb"></span></span>
-    <span class="fun-label">Fun mode</span>
+<button id="fun-toggle" type="button">
+    <svg class="fun-ico" aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5M4.5 7h5"/><path class="fun-plus" d="M7 4.5v5"/></svg>
+    <span class="fun-label">Zoom out</span>
 </button>
 <div id="room" aria-label="Hand-drawn space">
     <canvas></canvas>
@@ -19,7 +18,7 @@
     </div>
     <p class="room-hint" aria-hidden="true">drag to look around · <span class="hint-mouse">click</span><span class="hint-touch">tap</span> things to open them</p>
     <div class="room-tag" hidden aria-hidden="true"></div>
-    <p class="room-status" role="status">sharpening pencils…</p>
+    <p class="room-status" role="status"></p>
     <ul class="room-nav" aria-label="Things in the room"></ul>
 </div>
 <script type="application/json" id="room-data">{{ $data | jsonify | safeJS }}</script>
@@ -28,32 +27,54 @@
     const KEY = 'fun-mode';
     const html = document.documentElement;
     const btn = document.getElementById('fun-toggle');
+    const label = btn.querySelector('.fun-label');
     const room = document.getElementById('room');
     const status = room.querySelector('.room-status');
-    const page = [document.querySelector('main'), document.querySelector('.site-header'), document.querySelector('.site-footer')].filter(Boolean);
-    let mod;
+    const page = [document.querySelector('.site-header'), document.querySelector('main'), document.querySelector('.site-footer')].filter(Boolean);
+    let mod, on = false, busy = false;
 
-    function store(on) {
-        try { on ? localStorage.setItem(KEY, '1') : localStorage.removeItem(KEY); } catch (e) {}
+    function store(v) {
+        try { v ? localStorage.setItem(KEY, '1') : localStorage.removeItem(KEY); } catch (e) {}
     }
 
-    async function set(on, remember) {
-        btn.setAttribute('aria-checked', String(on));
-        html.classList.toggle('fun', on);
-        page.forEach((el) => (el.inert = on));
-        if (remember) store(on);
-        if (!on) { mod?.close(); return; }
+    function mark(v) {
+        on = v;
+        label.textContent = v ? 'Zoom in' : 'Zoom out';
+        html.classList.toggle('fun', v);
+        // keep the scrollbar's space so the page doesn't shift under the room
+        html.style.scrollbarGutter = v && innerWidth > html.clientWidth ? 'stable' : '';
+        page.forEach((el) => (el.inert = v));
+    }
+
+    async function enter(remember) {
+        if (busy || on) return;
+        busy = true;
+        if (remember) store(true);
+        mark(true);
         try {
             mod = mod || await import({{ $js.RelPermalink }});
-            await mod.open(room, JSON.parse(document.getElementById('room-data').textContent), { onExit: () => set(false, true) });
+            await mod.open(room, JSON.parse(document.getElementById('room-data').textContent), { page, onExit: () => leave() });
             html.classList.add('fun-ready');
+            busy = false;
+            mod.zoomOut();
         } catch (e) {
+            html.classList.add('fun-failed');
             status.textContent = "Couldn't draw the room on this device. Back to the normal site…";
-            setTimeout(() => set(false, true), 2500);
+            setTimeout(() => { busy = false; leave(); }, 2500);
         }
     }
 
-    btn.addEventListener('click', () => set(btn.getAttribute('aria-checked') !== 'true', true));
-    if (html.classList.contains('fun')) set(true, false);
+    async function leave() {
+        if (busy || !on) return;
+        busy = true;
+        store(false);
+        if (html.classList.contains('fun-ready')) await mod.close();
+        html.classList.remove('fun-ready', 'fun-failed');
+        mark(false);
+        busy = false;
+    }
+
+    btn.addEventListener('click', () => (on ? leave() : enter(true)));
+    if (html.classList.contains('fun')) enter(false);
 })();
 </script>
